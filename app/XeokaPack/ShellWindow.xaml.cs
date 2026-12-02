@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Web.WebView2.Core;
 using XeokaPack.Core;
 
@@ -89,21 +91,40 @@ public partial class ShellWindow : Window
         _log.Entry += (text, level) => Push(new JsonObject { ["ev"] = "log", ["text"] = text, ["level"] = level.ToString().ToLowerInvariant() });
         Closed += (_, _) => PackVault.Cleanup(_extracted);
         StateChanged += (_, _) => Push(new JsonObject { ["ev"] = "win", ["max"] = WindowState == WindowState.Maximized });
-        Loaded += async (_, _) => await StartAsync();
+        Loaded += (_, _) => { StartSpinner(); _ = StartAsync(); };
         // запасной выход: если страница не сообщила о готовности, всё равно показываем окно
         var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         t.Tick += (_, _) => { t.Stop(); Reveal(); };
         t.Start();
     }
 
+    void SetLoadingText(string ru, string en) => Dispatcher.BeginInvoke(() => LoadingStatus.Text = Loc.L(ru, en));
+
+    void StartSpinner()
+    {
+        var anim = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.05)) { RepeatBehavior = RepeatBehavior.Forever };
+        SpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, anim);
+    }
+
     bool _revealed;
+    /// <summary>Вызывается, когда страница внутри WebView2 полностью прогрузилась (шрифты, данные, DOM)
+    /// и сама сообщила об этом командой "ready" — либо по тайм-ауту, если что-то пошло не так.
+    /// Плавно убирает экран загрузки и разворачивает окно на весь экран.</summary>
     void Reveal()
     {
         if (_revealed) return;
         _revealed = true;
-        Left = 0; Top = 0;
         WindowState = WindowState.Maximized;
         Activate();
+        LoadingOverlay.IsHitTestVisible = false;
+        var fade = new DoubleAnimation(LoadingOverlay.Opacity, 0, TimeSpan.FromMilliseconds(420))
+        { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn } };
+        fade.Completed += (_, _) =>
+        {
+            LoadingOverlay.Visibility = Visibility.Collapsed;
+            SpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        };
+        LoadingOverlay.BeginAnimation(OpacityProperty, fade);
     }
 
     // ------------------------------------------------------------ запуск WebView2
@@ -131,11 +152,14 @@ public partial class ShellWindow : Window
     {
         try
         {
+            SetLoadingText("Подготовка...", "Preparing...");
             ExtractWeb();
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XEOKA-Pack", "webview");
             Directory.CreateDirectory(data);
+            SetLoadingText("Инициализация движка...", "Initializing the engine...");
             var env = await CoreWebView2Environment.CreateAsync(null, data, new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required" });
             await Web.EnsureCoreWebView2Async(env);
+            SetLoadingText("Загрузка интерфейса...", "Loading interface...");
         }
         catch (Exception ex)
         {
