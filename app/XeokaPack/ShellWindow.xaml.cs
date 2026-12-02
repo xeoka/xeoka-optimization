@@ -82,6 +82,12 @@ public partial class ShellWindow : Window
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+    // При повторном запуске WebView2 переиспользует уже готовое окружение и кэш (LocalAppData\XEOKA-Pack\webview),
+    // поэтому страница может сообщить "ready" почти мгновенно — экран загрузки мелькнёт и пропадёт, как будто
+    // его не было вовсе. Поэтому держим его видимым минимум MinSplash, даже если всё готово раньше.
+    static readonly TimeSpan MinSplash = TimeSpan.FromMilliseconds(900);
+    readonly DateTime _loadStart = DateTime.UtcNow;
+
     public ShellWindow()
     {
         Loc.Set(_settings.Lang);
@@ -107,6 +113,16 @@ public partial class ShellWindow : Window
     }
 
     bool _revealed;
+
+    /// <summary>То же самое, что Reveal(), но сперва ждёт, если страница сообщила "ready" слишком быстро
+    /// (например, при тёплом повторном запуске) — чтобы экран загрузки не мелькал незаметно для глаза.</summary>
+    async void RevealWhenReady()
+    {
+        var wait = MinSplash - (DateTime.UtcNow - _loadStart);
+        if (wait > TimeSpan.Zero) await Task.Delay(wait);
+        Reveal();
+    }
+
     /// <summary>Вызывается, когда страница внутри WebView2 полностью прогрузилась (шрифты, данные, DOM)
     /// и сама сообщила об этом командой "ready" — либо по тайм-ауту, если что-то пошло не так.
     /// Плавно убирает экран загрузки и разворачивает окно на весь экран.</summary>
@@ -285,7 +301,7 @@ public partial class ShellWindow : Window
                 return cmp;
             }
             case "ready":
-                Reveal(); return null;
+                RevealWhenReady(); return null;
             case "openTg":
                 Sys.OpenUrl(TgUrl); return null;
             case "openFolder":
