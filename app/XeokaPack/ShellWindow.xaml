@@ -15,15 +15,24 @@
         <!-- Экран загрузки: показывается сразу при открытии окна и перекрывает WebView2, пока тот
              инициализируется и страница не прогрузится полностью (шрифты, данные, "ready" от JS).
              Исчезает плавным затуханием в Reveal(), чтобы не было чёрного экрана/резкого появления интерфейса. -->
-        <Grid x:Name="LoadingOverlay" Background="#FF0A0A0C">
+        <Grid x:Name="LoadingOverlay" Background="#FF000000">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Image Source="Assets/hero_eye.png" Width="104" Height="104" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality">
-                    <Image.Effect>
-                        <DropShadowEffect x:Name="LoadingGlow" Color="#FFE5384F" BlurRadius="46" ShadowDepth="0" Opacity="0.55"/>
-                    </Image.Effect>
-                </Image>
-                <TextBlock Text="XEOKA TECH" Foreground="#FFF2F2F5" FontSize="21" FontWeight="Black"
-                           HorizontalAlignment="Center" Margin="0,24,0,0"/>
+                <!-- Текущий фирменный знак приложения: белый круг, буква "x", синяя акцентная полоска
+                     (тот же, что нарисован inline-SVG в шапке веб-интерфейса) — а не старый арт с глазом. -->
+                <Grid Width="100" Height="100" HorizontalAlignment="Center">
+                    <Grid.Effect>
+                        <DropShadowEffect Color="#FF0A84FF" BlurRadius="44" ShadowDepth="0" Opacity="0.45"/>
+                    </Grid.Effect>
+                    <Ellipse Fill="#FFF5F5F7"/>
+                    <TextBlock Text="x" FontFamily="Segoe UI" FontWeight="Black" FontSize="60" Foreground="#FF0B0B0D"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2"/>
+                    <Rectangle Fill="#FF0A84FF" Width="56" Height="4" RadiusX="2" RadiusY="2"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,26,0,0"/>
+                </Grid>
+                <TextBlock Foreground="#FFF2F2F5" FontSize="21" FontWeight="Black"
+                           HorizontalAlignment="Center" Margin="0,22,0,0">
+                    <Run Text="xeoka" FontWeight="Black"/><Run Text=" tech" FontWeight="SemiBold" Foreground="#99F2F2F5"/>
+                </TextBlock>
                 <Grid Width="40" Height="40" Margin="0,28,0,0" HorizontalAlignment="Center">
                     <Path Data="M 20,2 A 18,18 0 1 1 2,20" Stroke="#28FFFFFF" StrokeThickness="4"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"
@@ -32,7 +41,7 @@
                             <RotateTransform Angle="180" CenterX="20" CenterY="20"/>
                         </Path.RenderTransform>
                     </Path>
-                    <Path x:Name="SpinnerPath" Data="M 20,2 A 18,18 0 1 1 2,20" Stroke="#FFE5384F" StrokeThickness="4"
+                    <Path x:Name="SpinnerPath" Data="M 20,2 A 18,18 0 1 1 2,20" Stroke="#FF0A84FF" StrokeThickness="4"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                           Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top">
                         <Path.RenderTransform>
