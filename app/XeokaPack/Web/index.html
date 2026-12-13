@@ -792,8 +792,8 @@ async function needPack(){if(packFound)return false;
   if(await ask({title:L('Пак не найден','Pack not found'),text:L('Положите программу рядом с файлом pack.xkp (в папку, распакованную из архива целиком) или укажите этот файл вручную.','Put the program next to pack.xkp (inside the folder fully extracted from the archive) or pick that file manually.'),ok:L('Указать файл','Pick file'),cancel:L('Закрыть','Close')}))await pickPack();return true}
 async function pickPack(){const r=await call('pickPack');const d=r.data||{};if(!d.picked)return;
   if(d.ok){packFound=true;setPack(d.root,true)}else await ask({title:L('Это не файл пака','This is not a pack file'),text:L('Нужен файл pack.xkp из архива.','You need the pack.xkp file from the archive.'),ok:L('Понятно','OK'),cancel:''})}
-function setPack(root,found){packFound=found;$('#packPath').textContent=found?root:L('не найден','not found');$('#packState').textContent=found?L('найден','found'):L('не найден','not found')}
-EV.pack=m=>{setPack(m.root,m.found);loadStates()};
+function setPack(root,found,error){packFound=found;$('#packPath').textContent=found?root:(error||L('не найден','not found'));$('#packState').textContent=found?L('найден','found'):L('не найден','not found')}
+EV.pack=m=>{setPack(m.root,m.found,m.error);loadStates()};
 $('#btnApply').onclick=async()=>{if(await needPack())return;const ids=TWEAKS.filter(t=>t.on).map(t=>t.id);
   if(!ids.length){await ask({title:L('Ничего не выбрано','Nothing selected'),text:L('Включите хотя бы один твик.','Turn on at least one tweak.'),ok:L('Понятно','OK'),cancel:''});return}
   if(await ask({title:L('Применить оптимизацию?','Apply optimization?'),text:L(`Будет применено твиков: ${ids.length}. Сначала создаётся точка восстановления, значения реестра сохраняются для отката.`,`Tweaks to apply: ${ids.length}. A restore point is created first and registry values are saved for revert.`),ok:L('Оптимизировать','Optimize')}))runOp('apply',ids)};
@@ -862,7 +862,7 @@ window.xtFx=fx;
   TWEAKS=D.tweaks.map(t=>({...t,st:''}));TOOLS=D.tools;
   LANG=D.lang;window.xtEN=LANG==='en';root.lang=LANG;translateDom();
   $('#hwid').textContent=D.hwid;$('#hwIdle').textContent=D.hwid;$('#hwSet').textContent=L('ID компьютера: ','Computer ID: ')+D.hwid;
-  $('#ver').textContent='xeoka tech '+D.version;setPack(D.pack.root,D.pack.found);setLic();
+  $('#ver').textContent='xeoka tech '+D.version;setPack(D.pack.root,D.pack.found,D.pack.error);setLic();
   $$('#segLang button').forEach(b=>b.classList.toggle('on',b.dataset.v===D.langSetting));
   renderGroups();renderRows();renderTools();renderSpecs();renderPres();health();
   try{await document.fonts.ready}catch(e){}

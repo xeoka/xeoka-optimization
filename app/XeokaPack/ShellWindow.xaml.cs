@@ -265,7 +265,7 @@ public partial class ShellWindow : Window
                     licExpires = lic.Expires?.ToString("dd.MM.yyyy"),
                     hwid = License.HardwareId(),
                     tg = TgUrl,
-                    pack = new { found = _pack.HasPack, root = _pack.VaultPath ?? _pack.Root },
+                    pack = new { found = _pack.IsPack, root = _pack.VaultPath ?? _pack.Root, error = _pack.IsPack ? null : (string.IsNullOrEmpty(_packErr) ? null : PackMessage()) },
                     settings = new { theme = _settings.UiTheme, anim = _settings.Anim, sound = _settings.Sound, music = _settings.Music, vol = _settings.Volume, saver = _settings.Saver, saverMin = _settings.SaverMin },
                     tweaks = Tweaks.All.Select(t => new { id = t.Id, g = GroupOf(t.Id), i = IconOf(t.Id), n = t.Title, d = t.Desc, r = RiskOf(t.Id), on = t.Default, hasCheck = t.Check != null }),
                     tools = ToolDefs.All.Select((t, i) => new { idx = i, g = ToolGroup(t), t = t.Title, d = t.Desc, r = ToolRisk(t), confirm = ToolConfirm(t) }),
@@ -357,7 +357,18 @@ public partial class ShellWindow : Window
         return null;
     }
 
-    JsonObject PackEvent() => new() { ["ev"] = "pack", ["found"] = _pack.HasPack, ["root"] = _pack.VaultPath ?? _pack.Root };
+    // "found" означает, что пак реально расшифрован и готов к работе (_pack.IsPack), а не просто что
+    // где-то нашёлся файл pack.xkp — раньше проверялось по HasPack (= IsPack || VaultPath != null),
+    // из-за чего статус показывал "найден", даже если расшифровать его не удалось (например, старый
+    // формат ключа без встроенного ключа пака) — и реальная ошибка всплывала только при попытке
+    // применить твик или запустить инструмент ("файл не найден").
+    JsonObject PackEvent() => new()
+    {
+        ["ev"] = "pack",
+        ["found"] = _pack.IsPack,
+        ["root"] = _pack.VaultPath ?? _pack.Root,
+        ["error"] = _pack.IsPack ? null : (string.IsNullOrEmpty(_packErr) ? null : PackMessage()),
+    };
 
     // ------------------------------------------------------------ окно
     void WindowOp(string op)
