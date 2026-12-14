@@ -267,7 +267,9 @@ public partial class ShellWindow : Window
                     tg = TgUrl,
                     pack = new { found = _pack.IsPack, root = _pack.VaultPath ?? _pack.Root, error = _pack.IsPack ? null : (string.IsNullOrEmpty(_packErr) ? null : PackMessage()) },
                     settings = new { theme = _settings.UiTheme, anim = _settings.Anim, sound = _settings.Sound, music = _settings.Music, vol = _settings.Volume, saver = _settings.Saver, saverMin = _settings.SaverMin },
-                    tweaks = Tweaks.All.Select(t => new { id = t.Id, g = GroupOf(t.Id), i = IconOf(t.Id), n = t.Title, d = t.Desc, r = RiskOf(t.Id), on = t.Default, hasCheck = t.Check != null }),
+                    quiz = _settings.Quiz,
+                    tweaks = Tweaks.All.Select(t => (object)new { id = t.Id, g = GroupOf(t.Id), i = IconOf(t.Id), n = t.Title, d = t.Desc, r = RiskOf(t.Id), on = t.Default, hasCheck = t.Check != null, comp = false, reboot = false })
+                        .Concat(Components.All.Where(c => Components.Available(c, null)).Select(c => (object)new { id = "c:" + c.Id, g = "comp", i = c.Icon, n = c.Title, d = c.Desc, r = c.Risk, on = false, hasCheck = true, comp = true, reboot = c.NeedsReboot })),
                     tools = ToolDefs.All.Select((t, i) => new { idx = i, g = ToolGroup(t), t = t.Title, d = t.Desc, r = ToolRisk(t), confirm = ToolConfirm(t) }),
                 };
             }
@@ -278,6 +280,28 @@ public partial class ShellWindow : Window
             }
             case "states":
                 return await Task.Run(StatesNow);
+            case "hw":
+            {
+                var hw = await GetHw();
+                return new { hw, summary = hw.Summary(), unavailable = Components.All.Where(c => !Components.Available(c, hw)).Select(c => "c:" + c.Id).ToList() };
+            }
+            case "plan":
+            {
+                var hw = await GetHw();
+                var q = m["a"];
+                var a = new Answers
+                {
+                    Usage = q?["usage"]?.GetValue<string>() ?? "comp",
+                    Print = q?["print"]?.GetValue<bool>() ?? false,
+                    Bluetooth = q?["bluetooth"]?.GetValue<bool>() ?? false,
+                    Wifi = q?["wifi"]?.GetValue<bool>() ?? false,
+                    Xbox = q?["xbox"]?.GetValue<bool>() ?? false,
+                    Widgets = q?["widgets"]?.GetValue<bool>() ?? false,
+                    GameBar = q?["gameBar"]?.GetValue<bool>() ?? false,
+                    Vbs = q?["vbs"]?.GetValue<string>() ?? "keep",
+                };
+                return new { items = Planner.Build(hw, a) };
+            }
             case "activate":
             {
                 if (License.Activate(S(m, "key"), out var err)) { SoundFx.Chime(); _ = Task.Run(() => { EnsurePack(); Push(PackEvent()); }); return new { ok = true }; }
@@ -336,6 +360,7 @@ public partial class ShellWindow : Window
                 else if (k == "vol") _settings.Volume = Math.Clamp(m["v"]?.GetValue<int>() ?? 40, 0, 100);
                 else if (k == "saver") _settings.Saver = m["v"]?.GetValue<bool>() ?? true;
                 else if (k == "saverMin") _settings.SaverMin = Math.Clamp(m["v"]?.GetValue<int>() ?? 5, 1, 60);
+                else if (k == "quiz") _settings.Quiz = m["v"]?.GetValue<string>() ?? "";
                 else if (k == "lang") { _settings.Lang = S(m, "v"); Loc.Set(_settings.Lang); }
                 else if (k == "sound") { _settings.Sound = m["v"]?.GetValue<bool>() ?? true; SoundFx.Enabled = _settings.Sound; }
                 _settings.Save();
@@ -414,15 +439,33 @@ public partial class ShellWindow : Window
 
     record StateRow(string id, string st);
 
+    HwProfile? _hw;
+    readonly SemaphoreSlim _hwLock = new(1, 1);
+
+    /// <summary>Железо определяется один раз за запуск (PowerShell-запрос занимает пару секунд).</summary>
+    async Task<HwProfile> GetHw()
+    {
+        await _hwLock.WaitAsync();
+        try { return _hw ??= await Task.Run(HwProfile.Detect); }
+        finally { _hwLock.Release(); }
+    }
+
     List<StateRow> StatesNow()
     {
         var ctx = new TweakContext { Log = new Logger(), Pack = _pack, State = new RunState() };
-        return Tweaks.All.Select(t =>
+        var rows = Tweaks.All.Select(t =>
         {
             TweakState s;
             try { s = t.Check == null ? TweakState.Unknown : t.Check(ctx); } catch { s = TweakState.Unknown; }
             return new StateRow(t.Id, s.ToString());
         }).ToList();
+        foreach (var c in Components.All)
+        {
+            bool off;
+            try { off = Components.IsDisabled(c); } catch { off = false; }
+            rows.Add(new StateRow("c:" + c.Id, off ? "Applied" : "NotApplied"));
+        }
+        return rows;
     }
 
     async Task<object?> ApplyAsync(JsonNode m)
@@ -432,25 +475,64 @@ public partial class ShellWindow : Window
         if (!await Task.Run(EnsurePack)) throw new InvalidOperationException(PackMessage());
         var ids = (m["ids"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToHashSet() ?? new HashSet<string>();
         var sel = Tweaks.All.Where(t => ids.Contains(t.Id)).ToList();
-        if (sel.Count == 0) throw new InvalidOperationException(Loc.L("Ничего не выбрано.", "Nothing selected."));
+
+        // Компоненты Windows: приводим систему к тому, что выбрано в интерфейсе (отключаем выбранные, возвращаем снятые).
+        var compOps = new List<(CompDef Def, bool Disable)>();
+        foreach (var x in (m["comps"] as JsonArray) ?? new JsonArray())
+        {
+            var def = Components.Find((x?["id"]?.GetValue<string>() ?? "").Replace("c:", ""));
+            if (def == null) continue;
+            bool want = x?["on"]?.GetValue<bool>() ?? false;
+            bool now = Components.IsDisabled(def);
+            if (want && !now) compOps.Add((def, true));
+            else if (!want && now) compOps.Add((def, false));
+        }
+
+        if (sel.Count == 0 && compOps.Count == 0) throw new InvalidOperationException(Loc.L("Ничего не выбрано.", "Nothing selected."));
         _busy = true;
         try
         {
             var before = await Task.Run(() => Snapshot.Take(AppliedCount(), Tweaks.All.Count));
-            var res = await Task.Run(() => Operations.Apply(sel, _log, _pack,
-                p => Push(new JsonObject { ["ev"] = "progress", ["p"] = p }),
-                (n, total, title) => Push(new JsonObject { ["ev"] = "step", ["n"] = n, ["total"] = total, ["title"] = title })));
-            if (res.Fail == 0) SoundFx.Chime();
+            int ok = 0, fail = 0;
+            if (sel.Count > 0)
+            {
+                var res = await Task.Run(() => Operations.Apply(sel, _log, _pack,
+                    p => Push(new JsonObject { ["ev"] = "progress", ["p"] = p }),
+                    (n, total, title) => Push(new JsonObject { ["ev"] = "step", ["n"] = n, ["total"] = total, ["title"] = title })));
+                ok += res.Ok; fail += res.Fail;
+            }
+            if (compOps.Count > 0)
+            {
+                await Task.Run(() =>
+                {
+                    if (sel.Count == 0) Operations.CreateRestorePoint(_log);
+                    int i = 0;
+                    foreach (var (def, disable) in compOps)
+                    {
+                        i++;
+                        Push(new JsonObject { ["ev"] = "step", ["n"] = i, ["total"] = compOps.Count, ["title"] = def.Title });
+                        _log.Head((disable ? "> " + Loc.L("Отключаю: ", "Turning off: ") : "> " + Loc.L("Возвращаю: ", "Restoring: ")) + def.Title);
+                        try
+                        {
+                            if (disable) Components.Disable(def, _log); else Components.Enable(def, _log);
+                            _log.Ok(Loc.L("  готово", "  done")); ok++;
+                        }
+                        catch (Exception e) { _log.Err(Loc.L("  ошибка: ", "  error: ") + e.Message); fail++; }
+                        Push(new JsonObject { ["ev"] = "progress", ["p"] = (double)i / compOps.Count });
+                    }
+                });
+            }
+            if (fail == 0) SoundFx.Chime();
             await Task.Delay(1500);
             var after = await Task.Run(() => Snapshot.Take(AppliedCount(), Tweaks.All.Count));
             var cmp = new Cmp(before, after);
             Snapshot.Save(cmp);
-            return new { ok = res.Ok, fail = res.Fail, cmp };
+            return new { ok, fail, cmp };
         }
         finally { _busy = false; }
     }
 
-    int AppliedCount() => StatesNow().Count(x => x.st == "Applied");
+    int AppliedCount() => StatesNow().Count(x => x.st == "Applied" && !x.id.StartsWith("c:"));
 
     async Task<object?> RevertAsync()
     {
