@@ -151,7 +151,7 @@ public static class Affinity
 
     // ------------------------------------------------------------------ замер скорости ядер
 
-    static volatile ulong _sink;
+    static long _sink;
 
     /// <summary>Скорость одного логического процессора: последовательная целочисленная нагрузка, результат пропорционален частоте, которую ядро реально держит.</summary>
     static double Bench(int lp, int ms, int reps)
@@ -172,7 +172,7 @@ public static class Affinity
                     for (int i = 0; i < 20000; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; }
                     n += 20000;
                 }
-                _sink = x;
+                Volatile.Write(ref _sink, (long)x);
                 best = Math.Max(best, n / sw.Elapsed.TotalMilliseconds);
             }
         }) { IsBackground = true };
