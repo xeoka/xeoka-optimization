@@ -46,6 +46,11 @@ public static class Planner
                                                           comp || a.Usage == "aaa" ? "Smoother frametime in games." : "Not needed for mixed use or work.");
         T("mmcss", true, "Приоритеты звука и сети подбираются по типу драйвера сетевой карты.", "Audio and network priorities are chosen by the NIC driver type.");
 
+        // ---- прерывания устройств по ядрам (какие именно ядра, решает Affinity по замеру на этом ПК)
+        if (Affinity.Eligible(hw))
+            C("affinity", !work, work ? "Для работы не нужно: игре не нужны выделенные ядра." : "Сильные ядра остаются игре, а мышь, клавиатура, видеокарта и сеть обслуживаются слабыми. Какие ядра сильные, определяется замером на этом ПК.",
+                                 work ? "Not needed for work: no dedicated game cores required." : "The strong cores stay with the game while mouse, keyboard, GPU and network are served by the weak ones. Which cores are strong is measured on this PC.");
+
         // ---- сеть
         if (hw.Ethernet) T("net", true, "Основное подключение по Ethernet: настраиваем сетевую карту.", "Primary connection is Ethernet: tuning the network card.");
         else T("net", false, "Основное подключение не Ethernet: Wi-Fi не трогаем.", "Primary connection is not Ethernet: Wi-Fi is left alone.");

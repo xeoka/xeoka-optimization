@@ -205,6 +205,7 @@ input[type=range]{accent-color:var(--accent);width:140px}
 .dlg{width:min(480px,calc(100% - 32px));border-radius:28px;padding:22px;background:var(--win);display:flex;flex-direction:column;gap:14px;box-shadow:0 30px 80px var(--shadow),inset 0 0 0 1px var(--glass-b)}
 .dlg h4{margin:0;font-size:20px;font-weight:800;letter-spacing:-.02em}
 .dlg p{margin:0;color:var(--dim)}
+#dText{white-space:pre-wrap;max-height:56vh;overflow:auto}
 .log{height:150px;overflow:auto;border-radius:16px;background:var(--row);padding:10px 12px;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;line-height:1.7;scrollbar-width:thin}
 .log .ok{color:var(--ok)}.log .wa{color:var(--warn)}
 .bar{height:6px;border-radius:3px;background:var(--row);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:3px;transition:width .35s}
@@ -746,8 +747,12 @@ function renderAuto(){
     <small>${L('Программа смотрит на железо, задаёт несколько вопросов и сама решает, что включить. У каждого решения есть причина.','The app looks at your hardware, asks a few questions and decides what to enable. Every decision has a reason.')}</small>
     <div class="hwl">${h?esc(HW.summary):L('определяю железо…','detecting hardware…')}</div>
     ${tags.length?`<div class="tags">${tags.map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div>`:''}
-    <button class="btn pri" id="btnAuto"${h?'':' disabled'}>${ic('sliders')}${QZ?L('Подобрать заново','Redo the setup'):L('Подобрать под мой ПК','Tune for my PC')}</button></div>`;
-  $('#btnAuto').onclick=openQuiz}
+    <button class="btn pri" id="btnAuto"${h?'':' disabled'}>${ic('sliders')}${QZ?L('Подобрать заново','Redo the setup'):L('Подобрать под мой ПК','Tune for my PC')}</button>
+    ${h&&TWEAKS.some(t=>t.id==='c:affinity')?`<button class="btn sec" id="btnAff">${ic('cpu')}${L('Что куда привяжется','Core binding preview')}</button>`:''}</div>`;
+  $('#btnAuto').onclick=openQuiz;const ba=$('#btnAff');if(ba)ba.onclick=showAff}
+async function showAff(){const b=$('#btnAff');b.disabled=true;b.lastChild.textContent=L('Замеряю ядра…','Measuring cores…');
+  const r=await call('affplan');b.disabled=false;b.lastChild.textContent=L('Что куда привяжется','Core binding preview');
+  const d=r.data;await ask({title:L('Привязка прерываний по ядрам','Interrupt binding per core'),text:r.ok&&d?d.lines.join('\n'):(r.error||L('Не удалось определить ядра.','Could not detect the cores.')),ok:L('Понятно','OK'),cancel:''})}
 function quizDef(){const h=(HW&&HW.hw)||{};
   const yn=(k,t,s)=>({k,t,s,o:[[true,L('Да','Yes')],[false,L('Нет','No')]]});
   const q=[{k:'usage',t:L('Для чего компьютер?','What is the PC mostly for?'),o:[['comp',L('Соревновательные игры','Competitive games')],['aaa',L('Тяжёлые игры','Demanding games')],['mixed',L('Игры и работа','Games and work')],['work',L('Работа','Work')]]},

@@ -269,7 +269,8 @@ public partial class ShellWindow : Window
                     settings = new { theme = _settings.UiTheme, anim = _settings.Anim, sound = _settings.Sound, music = _settings.Music, vol = _settings.Volume, saver = _settings.Saver, saverMin = _settings.SaverMin },
                     quiz = _settings.Quiz,
                     tweaks = Tweaks.All.Select(t => (object)new { id = t.Id, g = GroupOf(t.Id), i = IconOf(t.Id), n = t.Title, d = t.Desc, r = RiskOf(t.Id), on = t.Default, hasCheck = t.Check != null, comp = false, reboot = false })
-                        .Concat(Components.All.Where(c => Components.Available(c, null)).Select(c => (object)new { id = "c:" + c.Id, g = "comp", i = c.Icon, n = c.Title, d = c.Desc, r = c.Risk, on = false, hasCheck = true, comp = true, reboot = c.NeedsReboot })),
+                        .Concat(Components.All.Where(c => Components.Available(c, null)).Select(c => (object)new { id = "c:" + c.Id, g = "comp", i = c.Icon, n = c.Title, d = c.Desc, r = c.Risk, on = false, hasCheck = true, comp = true, reboot = c.NeedsReboot }))
+                        .Concat(new[] { (object)new { id = "c:affinity", g = "cpu", i = "cpu", n = Loc.L("Прерывания устройств по ядрам", "Device interrupts per core"), d = Loc.L("Сильные ядра целиком игре, мышь, клавиатура, видеокарта, сеть и звук на слабых. Ядра определяются замером. Игра и античиты не затрагиваются. Нужна перезагрузка, возвращается тумблером.", "The strong cores belong to the game while mouse, keyboard, GPU, network and audio use the weak ones. Cores are found by measurement. The game and anti-cheats are not touched. A restart is needed, switch it off to undo."), r = "warn", on = false, hasCheck = true, comp = true, reboot = true } }),
                     tools = ToolDefs.All.Select((t, i) => new { idx = i, g = ToolGroup(t), t = t.Title, d = t.Desc, r = ToolRisk(t), confirm = ToolConfirm(t) }),
                 };
             }
@@ -283,7 +284,15 @@ public partial class ShellWindow : Window
             case "hw":
             {
                 var hw = await GetHw();
-                return new { hw, summary = hw.Summary(), unavailable = Components.All.Where(c => !Components.Available(c, hw)).Select(c => "c:" + c.Id).ToList() };
+                var un = Components.All.Where(c => !Components.Available(c, hw)).Select(c => "c:" + c.Id).ToList();
+                if (!Affinity.Eligible(hw)) un.Add("c:affinity");
+                return new { hw, summary = hw.Summary(), unavailable = un };
+            }
+            case "affplan":
+            {
+                var hw = await GetHw();
+                var plan = await Task.Run(() => Affinity.Prepare(hw.CpuName, p => Push(new JsonObject { ["ev"] = "scan", ["p"] = p }), m["force"]?.GetValue<bool>() ?? false));
+                return new { lines = Affinity.Report(plan), skip = plan.Skip };
             }
             case "plan":
             {
@@ -465,6 +474,9 @@ public partial class ShellWindow : Window
             try { off = Components.IsDisabled(c); } catch { off = false; }
             rows.Add(new StateRow("c:" + c.Id, off ? "Applied" : "NotApplied"));
         }
+        bool aff;
+        try { aff = Affinity.IsApplied(); } catch { aff = false; }
+        rows.Add(new StateRow("c:affinity", aff ? "Applied" : "NotApplied"));
         return rows;
     }
 
@@ -477,12 +489,20 @@ public partial class ShellWindow : Window
         var sel = Tweaks.All.Where(t => ids.Contains(t.Id)).ToList();
 
         // Компоненты Windows: приводим систему к тому, что выбрано в интерфейсе (отключаем выбранные, возвращаем снятые).
-        var compOps = new List<(CompDef Def, bool Disable)>();
+        var compOps = new List<(CompDef? Def, bool Disable)>();
         foreach (var x in (m["comps"] as JsonArray) ?? new JsonArray())
         {
-            var def = Components.Find((x?["id"]?.GetValue<string>() ?? "").Replace("c:", ""));
-            if (def == null) continue;
+            var cid = (x?["id"]?.GetValue<string>() ?? "").Replace("c:", "");
             bool want = x?["on"]?.GetValue<bool>() ?? false;
+            if (cid == "affinity")
+            {
+                bool nowA = Affinity.IsApplied();
+                if (want && !nowA) compOps.Add((null, true));
+                else if (!want && nowA) compOps.Add((null, false));
+                continue;
+            }
+            var def = Components.Find(cid);
+            if (def == null) continue;
             bool now = Components.IsDisabled(def);
             if (want && !now) compOps.Add((def, true));
             else if (!want && now) compOps.Add((def, false));
@@ -510,11 +530,25 @@ public partial class ShellWindow : Window
                     foreach (var (def, disable) in compOps)
                     {
                         i++;
-                        Push(new JsonObject { ["ev"] = "step", ["n"] = i, ["total"] = compOps.Count, ["title"] = def.Title });
-                        _log.Head((disable ? "> " + Loc.L("Отключаю: ", "Turning off: ") : "> " + Loc.L("Возвращаю: ", "Restoring: ")) + def.Title);
+                        var title = def?.Title ?? Loc.L("Прерывания устройств по ядрам", "Device interrupts per core");
+                        Push(new JsonObject { ["ev"] = "step", ["n"] = i, ["total"] = compOps.Count, ["title"] = title });
+                        _log.Head((disable ? "> " + Loc.L("Включаю: ", "Enabling: ") : "> " + Loc.L("Возвращаю: ", "Restoring: ")) + title);
                         try
                         {
-                            if (disable) Components.Disable(def, _log); else Components.Enable(def, _log);
+                            if (def == null)
+                            {
+                                if (disable)
+                                {
+                                    var hwp = GetHw().GetAwaiter().GetResult();
+                                    _log.Dim("  " + Loc.L("замеряю скорость ядер, это займёт несколько секунд", "measuring core speed, this takes a few seconds"));
+                                    var plan = Affinity.Prepare(hwp.CpuName);
+                                    foreach (var line in Affinity.Report(plan)) _log.Dim("  " + line);
+                                    if (plan.Skip) _log.Warn("  " + Loc.L("привязка не выполнена", "binding was not applied"));
+                                    else Affinity.Apply(plan, _log);
+                                }
+                                else Affinity.Revert(_log);
+                            }
+                            else if (disable) Components.Disable(def, _log); else Components.Enable(def, _log);
                             _log.Ok(Loc.L("  готово", "  done")); ok++;
                         }
                         catch (Exception e) { _log.Err(Loc.L("  ошибка: ", "  error: ") + e.Message); fail++; }
