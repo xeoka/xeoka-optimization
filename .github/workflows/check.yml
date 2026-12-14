@@ -1,5 +1,7 @@
 name: check
-# Проверка сборки без публикации релиза: запускается на ветках и pull request, но не на main.
+# Проверка сборки на ветках и pull request (main здесь не участвует: его собирает build.yml).
+# На пуш в ветку дополнительно собирается XEOKA-PACK.exe и выкладывается в пре-релиз test-<ветка>,
+# чтобы можно было скачать и проверить. Пре-релиз не становится "latest" и не затрагивает релиз для покупателей.
 on:
   workflow_dispatch:
   pull_request:
@@ -8,7 +10,7 @@ on:
     branches-ignore: [main]
     paths: ["app/**", ".github/workflows/**"]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -18,3 +20,16 @@ jobs:
         with: { dotnet-version: '8.0.x' }
       - name: Build
         run: dotnet build app/XeokaPack/XeokaPack.csproj -c Release
+      - name: Publish test build
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet publish app/XeokaPack/XeokaPack.csproj -c Release -o out
+          $tag = "test-" + ($env:GITHUB_REF_NAME -replace '[^A-Za-z0-9._-]', '-')
+          $notes = "Тестовая сборка ветки $env:GITHUB_REF_NAME (коммит $($env:GITHUB_SHA.Substring(0,7))). Не для покупателей."
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --prerelease --target $env:GITHUB_SHA --title "Тест: $env:GITHUB_REF_NAME" --notes $notes }
+          else { gh release edit $tag --notes $notes --prerelease }
+          gh release upload $tag out/XEOKA-PACK.exe --clobber
