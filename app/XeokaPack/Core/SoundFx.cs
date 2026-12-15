@@ -23,6 +23,8 @@ public sealed class Settings
     /// <summary>Заставка при бездействии, через сколько минут.</summary>
     public bool Saver { get; set; } = true;
     public int SaverMin { get; set; } = 5;
+    /// <summary>Последние ответы в анкете авто-подбора (JSON), чтобы не спрашивать одно и то же снова.</summary>
+    public string Quiz { get; set; } = "";
     static string FilePath => Path.Combine(Paths.DataDir, "settings.json");
     public static Settings Load()
     {
