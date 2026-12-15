@@ -40,8 +40,8 @@ public static class Planner
                                 hw.Laptop ? "Laptop: devices should save power." : "Desktop: USB and NIC sleep add micro-stutters.");
 
         // ---- процессор и таймер
-        T("prio", !work, work ? "Для работы стандартные приоритеты подходят." : "Больше процессорного времени активному окну, то есть игре.",
-                         work ? "Default priorities are fine for work." : "More CPU time for the active window, i.e. the game.");
+        T("prio", !work, work ? "Для работы стандартные приоритеты подходят." : "Длинные фиксированные кванты без буста активного окна: меньше переключений потоков, ровнее время кадра. Эффект зависит от системы.",
+                         work ? "Default priorities are fine for work." : "Long fixed time slices without a foreground boost: fewer thread switches, steadier frame time. Effect depends on the system.");
         T("timer", !work && (comp || a.Usage == "aaa"), comp || a.Usage == "aaa" ? "Ровнее frametime в играх." : "Для смешанного использования и работы не нужен.",
                                                           comp || a.Usage == "aaa" ? "Smoother frametime in games." : "Not needed for mixed use or work.");
         T("mmcss", true, "Приоритеты звука и сети подбираются по типу драйвера сетевой карты.", "Audio and network priorities are chosen by the NIC driver type.");
