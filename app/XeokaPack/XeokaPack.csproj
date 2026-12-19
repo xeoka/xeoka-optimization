@@ -12,6 +12,8 @@
     <AssemblyVersion>3.17.3.0</AssemblyVersion>
     <FileVersion>3.17.3.0</FileVersion>
     <Product>xeoka tech</Product>
+    <AssemblyTitle>xeoka tech</AssemblyTitle>
+    <Description>xeoka tech: оптимизация Windows 11 для игр</Description>
     <Company>XEOKA</Company>
     <Copyright>t.me/CMEPT0HOCHbIU</Copyright>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>

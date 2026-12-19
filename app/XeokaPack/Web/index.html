@@ -238,7 +238,7 @@ input[type=range]{accent-color:var(--accent);width:140px}
 @media (prefers-reduced-motion:reduce){.scr,.scr[data-pos]{transform:none!important;transition:opacity .15s,visibility 0s .15s}}
 
 [hidden]{display:none!important}
-html.boot *{transition:none!important}
+html.boot *,html.warm *{transition:none!important}
 html.boot .win{visibility:hidden}
 .eye-note{color:var(--fg);opacity:.75}
 .log .er{color:var(--bad)}.log .hd{font-weight:700}.log .dm{opacity:.6}
@@ -865,10 +865,25 @@ window.xtFx=fx;
   $('#ver').textContent='xeoka tech '+D.version;setPack(D.pack.root,D.pack.found,D.pack.error);setLic();
   $$('#segLang button').forEach(b=>b.classList.toggle('on',b.dataset.v===D.langSetting));
   renderGroups();renderRows();renderTools();renderSpecs();renderPres();health();
-  try{await document.fonts.ready}catch(e){}
-  await Promise.race([new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),new Promise(r=>setTimeout(r,350))]);
-  root.classList.remove('boot');send('ready');
-  if(!licensed){await window.xtIdleOpen(true);const R={revoked:L('Этот ключ отозван автором. Напишите в Telegram.','This key was revoked by the author. Message us on Telegram.'),expired:L('Срок ключа истёк. Продлите его в Telegram.','The key has expired. Renew it on Telegram.'),hardware:L('Сохранённый ключ не подходит к этому ПК.','The saved key does not match this PC.')}[D.licReason];if(R)window.xtIdleMsg(R,'err')}
+  const tick=ms=>new Promise(r=>{let d=0;const f=()=>{if(!d){d=1;r()}};requestAnimationFrame(()=>requestAnimationFrame(f));setTimeout(f,ms||160)});
+  const prog=(p,t)=>send('progress',{p,text:t});
+  prog(40,L('Загрузка шрифтов','Loading fonts'));
+  try{await Promise.all([500,600,700,800,900].map(w=>document.fonts.load(w+' 16px Inter')));await document.fonts.ready}catch(e){}
+  prog(52,L('Загрузка изображений','Loading images'));
+  try{await Promise.all([...document.images].map(i=>i.complete?(i.decode?i.decode().catch(()=>{}):0):new Promise(r=>{i.onload=i.onerror=r})))}catch(e){}
+  prog(60,L('Подготовка интерфейса','Preparing the interface'));
+  root.classList.add('warm');root.classList.remove('boot');
+  const first=win.dataset.screen||'home';let k=0;
+  for(const s of ORDER){go(s);await tick(140);k++;prog(60+k*7,L('Подготовка интерфейса','Preparing the interface'))}
+  go(first);await tick(200);
+  prog(92,L('Подготовка окон','Preparing dialogs'));
+  for(const el of [sheet,lic]){try{el.classList.add('on');await tick(120);el.classList.remove('on')}catch(e){}}
+  go(first);
+  try{fetch('audio/ambient.wav').then(r=>r.arrayBuffer()).catch(()=>{})}catch(e){}
+  if(!licensed){prog(96,L('Почти готово','Almost ready'));await window.xtIdleOpen(true);await tick(300)}
+  root.classList.remove('warm');await tick(200);
+  prog(100,L('Готово','Done'));send('ready');
+  if(!licensed){const R={revoked:L('Этот ключ отозван автором. Напишите в Telegram.','This key was revoked by the author. Message us on Telegram.'),expired:L('Срок ключа истёк. Продлите его в Telegram.','The key has expired. Renew it on Telegram.'),hardware:L('Сохранённый ключ не подходит к этому ПК.','The saved key does not match this PC.')}[D.licReason];if(R)window.xtIdleMsg(R,'err')}
   loadSpecs();loadStates();
 })();
 window.xtLicensed=()=>{licensed=true;setLic();loadSpecs();loadStates()};

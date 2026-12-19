@@ -88,29 +88,28 @@ public partial class ShellWindow : Window
     static readonly TimeSpan MinSplash = TimeSpan.FromMilliseconds(900);
     readonly DateTime _loadStart = DateTime.UtcNow;
 
+    SplashWindow? _splash;
+
     public ShellWindow()
     {
         Loc.Set(_settings.Lang);
+        // Заставка — отдельное окно поверх главного: WPF-элементы внутри окна с WebView2 всегда рисуются под ним
+        // и закрыть недогруженную страницу не могут.
+        try { _splash = new SplashWindow(); _splash.Show(); } catch { _splash = null; }
         PackVault.CleanStale();
         SoundFx.Enabled = _settings.Sound;
         InitializeComponent();
         _log.Entry += (text, level) => Push(new JsonObject { ["ev"] = "log", ["text"] = text, ["level"] = level.ToString().ToLowerInvariant() });
-        Closed += (_, _) => PackVault.Cleanup(_extracted);
+        Closed += (_, _) => { PackVault.Cleanup(_extracted); try { _splash?.Close(); } catch { } };
         StateChanged += (_, _) => Push(new JsonObject { ["ev"] = "win", ["max"] = WindowState == WindowState.Maximized });
-        Loaded += (_, _) => { StartSpinner(); _ = StartAsync(); };
-        // запасной выход: если страница не сообщила о готовности, всё равно показываем окно
-        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        Loaded += (_, _) => { _ = StartAsync(); };
+        // запасной выход: если страница не сообщила о готовности, всё равно убираем заставку
+        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         t.Tick += (_, _) => { t.Stop(); Reveal(); };
         t.Start();
     }
 
-    void SetLoadingText(string ru, string en) => Dispatcher.BeginInvoke(() => LoadingStatus.Text = Loc.L(ru, en));
-
-    void StartSpinner()
-    {
-        var anim = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.05)) { RepeatBehavior = RepeatBehavior.Forever };
-        SpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, anim);
-    }
+    void Step(double percent, string ru, string en) => _splash?.Set(percent, Loc.L(ru, en));
 
     bool _revealed;
 
@@ -130,17 +129,8 @@ public partial class ShellWindow : Window
     {
         if (_revealed) return;
         _revealed = true;
-        WindowState = WindowState.Maximized;
         Activate();
-        LoadingOverlay.IsHitTestVisible = false;
-        var fade = new DoubleAnimation(LoadingOverlay.Opacity, 0, TimeSpan.FromMilliseconds(420))
-        { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn } };
-        fade.Completed += (_, _) =>
-        {
-            LoadingOverlay.Visibility = Visibility.Collapsed;
-            SpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, null);
-        };
-        LoadingOverlay.BeginAnimation(OpacityProperty, fade);
+        _splash?.Dismiss();
     }
 
     // ------------------------------------------------------------ запуск WebView2
@@ -151,6 +141,10 @@ public partial class ShellWindow : Window
         var asm = Assembly.GetExecutingAssembly();
         var dir = WebDir;
         Directory.CreateDirectory(dir);
+        // Та же сборка уже распакована: не пишем 5 МБ на диск при каждом запуске.
+        var stampFile = Path.Combine(dir, ".stamp");
+        var stamp = asm.ManifestModule.ModuleVersionId.ToString();
+        try { if (File.Exists(stampFile) && File.ReadAllText(stampFile) == stamp && File.Exists(Path.Combine(dir, "index.html"))) return; } catch { }
         foreach (var name in asm.GetManifestResourceNames())
         {
             const string prefix = "web/";
@@ -162,23 +156,25 @@ public partial class ShellWindow : Window
             using var f = File.Create(target);
             s.CopyTo(f);
         }
+        try { File.WriteAllText(stampFile, stamp); } catch { }
     }
 
     async Task StartAsync()
     {
         try
         {
-            SetLoadingText("Подготовка...", "Preparing...");
-            ExtractWeb();
+            Step(6, "Подготовка файлов", "Preparing files");
+            await Task.Run(ExtractWeb);
             var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XEOKA-Pack", "webview");
             Directory.CreateDirectory(data);
-            SetLoadingText("Инициализация движка...", "Initializing the engine...");
-            var env = await CoreWebView2Environment.CreateAsync(null, data, new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required" });
+            Step(18, "Запуск движка интерфейса", "Starting the UI engine");
+            var env = await CoreWebView2Environment.CreateAsync(null, data, new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion" });
             await Web.EnsureCoreWebView2Async(env);
-            SetLoadingText("Загрузка интерфейса...", "Loading interface...");
+            Step(30, "Проверка ключа", "Checking the key");
         }
         catch (Exception ex)
         {
+            try { _splash?.Close(); } catch { }
             MessageBox.Show("Не удалось запустить интерфейс: нужен Microsoft Edge WebView2 Runtime (в Windows 11 он есть по умолчанию).\n\nУстановить: https://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n" + ex.Message,
                 "xeoka tech", MessageBoxButton.OK, MessageBoxImage.Error);
             Application.Current.Shutdown();
@@ -300,6 +296,8 @@ public partial class ShellWindow : Window
                 Snapshot.Save(cmp);
                 return cmp;
             }
+            case "progress":
+                _splash?.Set(35 + (m["p"]?.GetValue<double>() ?? 0) * 0.65, S(m, "text")); return null;
             case "ready":
                 RevealWhenReady(); return null;
             case "openTg":
