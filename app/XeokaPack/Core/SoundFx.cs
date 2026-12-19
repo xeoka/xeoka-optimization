@@ -23,6 +23,10 @@ public sealed class Settings
     /// <summary>Заставка при бездействии, через сколько минут.</summary>
     public bool Saver { get; set; } = true;
     public int SaverMin { get; set; } = 5;
+    /// <summary>Исключение Защитника для папки распаковки пака: ask (спросить при первой распаковке) | yes | no.</summary>
+    public string ExclMode { get; set; } = "ask";
+    /// <summary>true, пока исключение добавлено нами: если программа закрылась аварийно, при следующем запуске снимем.</summary>
+    public bool ExclAdded { get; set; } = false;
     static string FilePath => Path.Combine(Paths.DataDir, "settings.json");
     public static Settings Load()
     {

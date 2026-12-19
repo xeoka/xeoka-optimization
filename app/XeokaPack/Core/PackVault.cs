@@ -8,6 +8,8 @@ namespace XeokaPack.Core;
 /// <summary>Расшифровка pack.xkp (AES-256-GCM, внутри zip) во временную папку на время работы программы.</summary>
 public static class PackVault
 {
+    public static string TmpBasePath => TmpBase;
+
     static string TmpBase => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XEOKA-Pack", "pk");
 
     /// <summary>Удаляет остатки прошлых запусков (если программа закрылась аварийно).</summary>

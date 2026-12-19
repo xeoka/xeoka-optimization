@@ -50,6 +50,49 @@ public partial class ShellWindow : Window
         catch { }
     }
 
+    Task? _staleExcl;
+    volatile bool _promptOpen; // пока открыт вопрос про исключение, заставку не убираем: иначе окно с вопросом закроется вместе с ней
+
+    /// <summary>Перед распаковкой пака (один раз спрашивает согласие) добавляет временное исключение Защитника для папки распаковки.</summary>
+    void PrepareExclusion()
+    {
+        try
+        {
+            _staleExcl?.Wait(15000);
+            if (_settings.ExclMode == "no" || DefenderExclusion.Active) return;
+            if (!DefenderExclusion.Available) return;
+            if (_settings.ExclMode == "ask")
+            {
+                _promptOpen = true;
+                var yes = Dispatcher.Invoke(() =>
+                {
+                    Window owner = _splash != null && _splash.IsVisible ? _splash : this;
+                    return MessageBox.Show(owner,
+                        Loc.L("Защитник Windows может удалять или блокировать файлы инструментов из пака (например, переключатель Defender и блокировщик обновлений), и тогда они «не находятся» или не запускаются.\n\nДобавить в исключения Защитника только временную папку программы?\n" + PackVault.TmpBasePath + "\n\nИсключение снимается при закрытии программы. Включить или выключить его можно в Настройках.",
+                              "Windows Defender can delete or block tool files from the pack (for example the Defender switch and the update blocker), and then they are \"not found\" or fail to start.\n\nAdd only the program's temporary folder to the Defender exclusions?\n" + PackVault.TmpBasePath + "\n\nThe exclusion is removed when the program closes. You can turn it on or off in Settings."),
+                        "xeoka tech", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+                });
+                _promptOpen = false;
+                _settings.ExclMode = yes ? "yes" : "no";
+                _settings.Save();
+                Push(new JsonObject { ["ev"] = "excl", ["v"] = yes });
+                if (!yes) return;
+            }
+            if (DefenderExclusion.Add(PackVault.TmpBasePath) && DefenderExclusion.Active) { _settings.ExclAdded = true; _settings.Save(); }
+        }
+        catch { _promptOpen = false; }
+    }
+
+    void DropExclusion()
+    {
+        try
+        {
+            DefenderExclusion.Remove(PackVault.TmpBasePath);
+            if (_settings.ExclAdded) { _settings.ExclAdded = false; _settings.Save(); }
+        }
+        catch { }
+    }
+
     /// <summary>Готовит пак к работе: обычная папка или расшифровка pack.xkp ключом из лицензии.</summary>
     bool EnsurePack()
     {
@@ -60,6 +103,7 @@ public partial class ShellWindow : Window
             if (_pack.VaultPath == null) { _packErr = "nopack"; return false; }
             var key = License.PackKey();
             if (key == null) { _packErr = "nokey"; return false; }
+            PrepareExclusion();
             try
             {
                 PackVault.Cleanup(_extracted);
@@ -98,9 +142,15 @@ public partial class ShellWindow : Window
         try { _splash = new SplashWindow(); _splash.Show(); } catch { _splash = null; }
         PackVault.CleanStale();
         SoundFx.Enabled = _settings.Sound;
+        // Прошлый запуск закрылся аварийно и не снял исключение Защитника — снимаем его сейчас.
+        if (_settings.ExclAdded)
+        {
+            _settings.ExclAdded = false; _settings.Save();
+            _staleExcl = Task.Run(() => DefenderExclusion.Remove(PackVault.TmpBasePath, true));
+        }
         InitializeComponent();
         _log.Entry += (text, level) => Push(new JsonObject { ["ev"] = "log", ["text"] = text, ["level"] = level.ToString().ToLowerInvariant() });
-        Closed += (_, _) => { PackVault.Cleanup(_extracted); try { _splash?.Close(); } catch { } };
+        Closed += (_, _) => { PackVault.Cleanup(_extracted); DropExclusion(); try { _splash?.Close(); } catch { } };
         StateChanged += (_, _) => Push(new JsonObject { ["ev"] = "win", ["max"] = WindowState == WindowState.Maximized });
         Loaded += (_, _) => { _ = StartAsync(); };
         // запасной выход: если страница не сообщила о готовности, всё равно убираем заставку
@@ -128,6 +178,7 @@ public partial class ShellWindow : Window
     void Reveal()
     {
         if (_revealed) return;
+        if (_promptOpen) { _ = Task.Delay(250).ContinueWith(_ => Dispatcher.BeginInvoke(() => Reveal())); return; }
         _revealed = true;
         Activate();
         _splash?.Dismiss();
@@ -262,7 +313,7 @@ public partial class ShellWindow : Window
                     hwid = License.HardwareId(),
                     tg = TgUrl,
                     pack = new { found = _pack.IsPack, root = _pack.VaultPath ?? _pack.Root, error = _pack.IsPack ? null : (string.IsNullOrEmpty(_packErr) ? null : PackMessage()) },
-                    settings = new { theme = _settings.UiTheme, anim = _settings.Anim, sound = _settings.Sound, music = _settings.Music, vol = _settings.Volume, saver = _settings.Saver, saverMin = _settings.SaverMin },
+                    settings = new { theme = _settings.UiTheme, anim = _settings.Anim, sound = _settings.Sound, music = _settings.Music, vol = _settings.Volume, saver = _settings.Saver, saverMin = _settings.SaverMin, excl = _settings.ExclMode == "yes" },
                     tweaks = Tweaks.All.Select(t => new { id = t.Id, g = GroupOf(t.Id), i = IconOf(t.Id), n = t.Title, d = t.Desc, r = RiskOf(t.Id), on = t.Default, hasCheck = t.Check != null }),
                     tools = ToolDefs.All.Select((t, i) => new { idx = i, g = ToolGroup(t), t = t.Title, d = t.Desc, r = ToolRisk(t), confirm = ToolConfirm(t) }),
                 };
@@ -333,6 +384,13 @@ public partial class ShellWindow : Window
                 else if (k == "music") _settings.Music = m["v"]?.GetValue<bool>() ?? false;
                 else if (k == "vol") _settings.Volume = Math.Clamp(m["v"]?.GetValue<int>() ?? 40, 0, 100);
                 else if (k == "saver") _settings.Saver = m["v"]?.GetValue<bool>() ?? true;
+                else if (k == "excl")
+                {
+                    var on = m["v"]?.GetValue<bool>() ?? false;
+                    _settings.ExclMode = on ? "yes" : "no";
+                    _settings.Save();
+                    _ = Task.Run(() => { if (on) PrepareExclusion(); else DropExclusion(); });
+                }
                 else if (k == "saverMin") _settings.SaverMin = Math.Clamp(m["v"]?.GetValue<int>() ?? 5, 1, 60);
                 else if (k == "lang") { _settings.Lang = S(m, "v"); Loc.Set(_settings.Lang); }
                 else if (k == "sound") { _settings.Sound = m["v"]?.GetValue<bool>() ?? true; SoundFx.Enabled = _settings.Sound; }
